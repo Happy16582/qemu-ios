@@ -629,7 +629,54 @@ static void aes_legacy_dma(IPodTouchAESState *s, int direction)
 static void aes_s5l8900_compat_go(IPodTouchAESState *aesop)
 {
     aesop->compat_keylen_writes = 0;
-    if (aesop->keytype == AESGID || !aesop->insize) {
+    if (!aesop->insize) {
+        return;
+    }
+    if (aesop->keytype == AESGID) {
+        /*
+         * The 2.0+ iBoots ask the GID key to decrypt their img3 KBAGs, which
+         * devos50's model (this compat mode) never saw. Answer from the blob
+         * tables like the legacy path: an unknown KBAG decrypts to zeros, which
+         * the stage reading it then refuses.
+         */
+        uint8_t inbuf[IT_AES_GID_BLOB_SIZE];
+        uint32_t n = MIN(aesop->insize, (uint32_t)IT_AES_GID_BLOB_SIZE);
+        memset(inbuf, 0, sizeof(inbuf));
+        cpu_physical_memory_read(aesop->inaddr, inbuf, n);
+        const ITGidBlob *blob = aesop->insize >= IT_AES_GID_BLOB_SIZE ? it_gid_lookup(inbuf) : NULL;
+        if (blob == NULL) {
+            char hex[IT_AES_GID_BLOB_SIZE * 2 + 1];
+            for (uint32_t i = 0; i < n; i++) {
+                snprintf(hex + i * 2, 3, "%02x", inbuf[i]);
+            }
+            hex[n * 2] = '\0';
+            error_report("ipodtouch.aes: GID operation on an unknown KBAG "
+                         "(%u bytes at 0x%08x): %s", aesop->insize, aesop->inaddr, hex);
+            error_report("This firmware image is not in the built-in GID "
+                         "blob table or the gid-blobs file; a device made "
+                         "by firmwarekit create ships gid-blobs.bin.");
+        } else if (it_aes_debug()) {
+            TRACE_PRINTF(trace_ipod_touch_aes_log, "ipodtouch.aes: GID KBAG matched \"%s\"\n", blob->name);
+        }
+        uint8_t *buf = g_malloc0(IT_AES_DMA_CHUNK);
+        if (blob) {
+            memcpy(buf, blob->plain, MIN(aesop->insize, (uint32_t)IT_AES_GID_BLOB_SIZE));
+        }
+        uint32_t left = aesop->insize;
+        hwaddr out = aesop->outaddr;
+        while (left) {
+            uint32_t chunk = MIN(left, IT_AES_DMA_CHUNK);
+            cpu_physical_memory_write(out, buf, chunk);
+            memset(buf, 0, IT_AES_GID_BLOB_SIZE);  /* only the first chunk carries the plaintext */
+            out += chunk;
+            left -= chunk;
+        }
+        g_free(buf);
+        memset(aesop->custkey, 0, sizeof(aesop->custkey));
+        memset(aesop->ivec, 0, sizeof(aesop->ivec));
+        aesop->outsize = aesop->insize;
+        aesop->status = 0xf;
+        aes_update_irq(aesop);
         return;
     }
     if (aesop->keytype == AESUID) {

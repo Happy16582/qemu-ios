@@ -1285,6 +1285,32 @@ N45_STR_PROP(nand_overlay)
 N45_STR_PROP(usb_tcp_addr)
 N45_STR_PROP(wifi_mac)
 
+/* "gid-blobs": a file of 64-byte KBAG || IV-key records extending the AES engine's GID table, as the 2G's. The
+ * 2.0+ iBoots ask the GID key to decrypt their img3 KBAGs; devos50's model had no GID, so the records answer. */
+static char *n45_get_gid_blobs(Object *obj, Error **errp)
+{
+    return g_strdup(IPOD_TOUCH_1G_MACHINE(obj)->gid_blobs_path);
+}
+
+static void n45_set_gid_blobs(Object *obj, const char *value, Error **errp)
+{
+    IPodTouch1GMachineState *s = IPOD_TOUCH_1G_MACHINE(obj);
+    g_autofree char *data = NULL;
+    g_autoptr(GError) error = NULL;
+    gsize size;
+
+    if (!g_file_get_contents(value, &data, &size, &error)) {
+        error_setg(errp, "gid-blobs: cannot read '%s': %s", value, error->message);
+        return;
+    }
+    if (!ipod_touch_aes_set_gid_blobs((const uint8_t *)data, size)) {
+        error_setg(errp, "gid-blobs: '%s' is not a list of 64-byte KBAG || IV-key records", value);
+        return;
+    }
+    g_free(s->gid_blobs_path);
+    s->gid_blobs_path = g_strdup(value);
+}
+
 static void n45_get_usb_wrangler_quirk(Object *obj, Visitor *v, const char *name,
                                        void *opaque, Error **errp)
 {
@@ -1465,6 +1491,9 @@ static void n45_machine_class_init(ObjectClass *klass, const void *data)
     object_class_property_set_description(klass, "bootrom", "S5L8900 bootrom (64 KiB, staged at 0x20000000)");
     object_class_property_add_str(klass, "iboot", n45_get_iboot_path, n45_set_iboot_path);
     object_class_property_set_description(klass, "iboot", "decrypted iBoot-204 (entered at 0x18000000)");
+    object_class_property_add_str(klass, "gid-blobs", n45_get_gid_blobs, n45_set_gid_blobs);
+    object_class_property_set_description(klass, "gid-blobs",
+        "File of 64-byte KBAG || IV-key records extending the AES engine's GID table (the 2.0+ iBoots' img3 KBAGs)");
     object_class_property_add_str(klass, "nand", n45_get_nand_path, n45_set_nand_path);
     object_class_property_set_description(klass, "nand", "NAND directory: an image store (geometry.json, cs<N>.pages) or bank<N>/<page>.page");
     object_class_property_add_str(klass, "nand-overlay", n45_get_nand_overlay, n45_set_nand_overlay);

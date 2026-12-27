@@ -196,6 +196,7 @@ typedef struct IPodTouch1GMachineState {
 
     char *bootrom_path;
     char *iboot_path;
+    char *gid_blobs_path;             /* "gid-blobs": KBAG || IV-key records for the 2.0+ iBoots' GID requests */
     char *nand_path;
     char *nand_overlay;
     uint32_t tvout_workaround;
