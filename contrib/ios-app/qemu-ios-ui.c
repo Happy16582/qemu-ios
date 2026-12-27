@@ -1125,6 +1125,10 @@ static const QemuIosDeviceInfo ios_devices[] = {
     { "iPod-Touch",    "n72ap",  320,  480, 1, 0, false, false, false, false, CLCD_PANEL },
     { "iPod-Touch-1G", "n45ap",  320,  480, 1, 0, false, false, false, false, CLCD_PANEL },
     { "iPhone-2G",     "m68ap",  320,  480, 1, 0, true,  false, false, false, CLCD_PANEL },
+    /* The iPhone 3G runs on the iPhone-2G machine: the same S5L8900, its own board row
+     * for the portable discovery (a second row on that machine: board_at fills from the
+     * row itself, since qemu_ios_device_info() answers by machine name). */
+    { "iPhone-2G",     "n82ap",  320,  480, 1, 0, true,  false, false, false, CLCD_PANEL },
     { "n18",           "n18ap",  320,  480, 1, 0, false, false, false, false, CLCD_PANEL },
     { "n88",           "n88ap",  320,  480, 1, 0, true,  false, true,  false, CLCD_PANEL },
     /* s5l8930_display scans out 1024x768: the K48 panel is mounted landscape */
@@ -1908,9 +1912,8 @@ void qemu_ios_set_foreground(bool foreground)
 /* Portable frame/board ABI. All output storage is caller owned. */
 uint32_t qemu_ios_portable_version(void) { return QEMU_IOS_PORTABLE_VERSION; }
 bool qemu_ios_ui_paused(void) { return qemu_ios_ui_ready() && qatomic_read(&portable_paused); }
-int qemu_ios_portable_board(const char *machine, QemuIosPortableBoard *out)
+static int qemu_ios_portable_board_fill(const QemuIosDeviceInfo *d, QemuIosPortableBoard *out)
 {
-    const QemuIosDeviceInfo *d = qemu_ios_device_info(machine);
     if (!out || out->size < sizeof(*out) || out->version != 1 || !d) return QEMU_IOS_INVALID;
     memset(out, 0, sizeof(*out));
     out->size = sizeof(*out); out->version = 1;
@@ -1931,10 +1934,14 @@ int qemu_ios_portable_board(const char *machine, QemuIosPortableBoard *out)
         out->capabilities |= QEMU_IOS_CAP_HEADPHONES;
     return QEMU_IOS_OK;
 }
+int qemu_ios_portable_board(const char *machine, QemuIosPortableBoard *out)
+{
+    return qemu_ios_portable_board_fill(qemu_ios_device_info(machine), out);
+}
 int qemu_ios_portable_board_at(int index, QemuIosPortableBoard *out)
 {
     const QemuIosDeviceInfo *d = qemu_ios_device_info_at(index);
-    return d ? qemu_ios_portable_board(d->machine, out) : QEMU_IOS_UNSUPPORTED;
+    return d ? qemu_ios_portable_board_fill(d, out) : QEMU_IOS_UNSUPPORTED;
 }
 int qemu_ios_portable_frame_copy(void *pixels, size_t capacity,
                                uint64_t last_serial, QemuIosPortableFrame *out)
