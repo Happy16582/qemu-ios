@@ -13,6 +13,7 @@
 #include "migration/vmstate.h"
 #include "qapi/error.h"
 #include "qemu/log.h"
+#include "qemu/timer.h"
 #include "trace.h"
 #include "hw/trace-printf.h"
 
@@ -219,6 +220,20 @@ static uint64_t s5l8900_adm_read(void *opaque, hwaddr offset, unsigned size)
         return 0x10;   /* upload finished */
     case ADM_RESULT ... ADM_RESULT + 0xC:
         return s->result[(offset - ADM_RESULT) / 4];
+    case 0x80: {
+        /*
+         * The 64-bit 1 MHz tick counter at +0x80, which the 2.0+ iBoots
+         * (596, 931 -- the iPhone 3G's) read for every delay: their spin
+         * loops hang at boot when it stays zero. iBoot-204 (1.x) never
+         * reads it, so the register was open ground.
+         */
+        uint64_t us = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1000;
+        return (uint32_t)us;
+    }
+    case 0x84: {
+        uint64_t us = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1000;
+        return (uint32_t)(us >> 32);
+    }
     default:
         return 0;
     }
