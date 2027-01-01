@@ -59,6 +59,80 @@ static uint32_t iboot_inline_epoch(const uint8_t *image, size_t size)
     return found;
 }
 
+/*
+ * The S5L8900's 2.x-4.x iBoots (596, 931) fetch the expectation at run time:
+ * miu_init reads POWER_ID (`ldr rX, =addr; ldr rY, [rX]`), calls a helper,
+ * then `lsrs r3, rY, #24; cmp r3, r0; beq ok`, panicking "miu_init: Epoch
+ * Mismatch" on mismatch. The helper is `bl accessor; cmp r0, #K; bhi keep;
+ * movs r0, #M` -- the chip-ID fuse field floored at the build's epoch M
+ * (5 in iBoot-931.71.16, the iPhone 3G's 4.2.1). Found from the panic text:
+ * nothing else in the image loads the string.
+ */
+static uint32_t iboot_helper_epoch(const uint8_t *image, size_t size)
+{
+    static const char panic_text[] = "Epoch Mismatch";
+    const uint8_t *hit = memmem(image, size, panic_text, sizeof(panic_text) - 1);
+
+    if (!hit) {
+        return 0;
+    }
+    size_t str = hit - image;
+
+    for (size_t i = 4; i + 26 <= size; i += 2) {
+        uint16_t sh = iboot_u16(image + i);
+        if ((sh & 0xf800) != 0x0800 || ((sh >> 6) & 0x1f) != 24) {  /* lsrs rd, rm, #24 */
+            continue;
+        }
+        uint16_t cmp = iboot_u16(image + i + 2);
+        if (cmp != (0x4280 | (sh & 7))) {                           /* cmp rd, r0 */
+            continue;
+        }
+        if ((iboot_u16(image + i + 4) & 0xff00) != 0xd000) {        /* beq ok */
+            continue;
+        }
+        bool panics = false;
+        for (size_t j = i + 6; j <= i + 10; j += 2) {  /* the panic's ldr rX, =string */
+            uint16_t lit = iboot_u16(image + j);
+            size_t at = ((j + 4) & ~(size_t)3) + (lit & 0xff) * 4;
+            if ((lit & 0xf800) != 0x4800 || at + 4 > size) {
+                continue;
+            }
+            size_t s = iboot_u32(image + at) & 0xfffff;  /* iBoot runs at a 1 MiB boundary */
+            panics |= s < str + 16 && str < s + 16;
+        }
+        if (!panics) {
+            continue;
+        }
+        uint16_t h1 = iboot_u16(image + i - 4), h2 = iboot_u16(image + i - 2);
+        if ((h1 & 0xf800) != 0xf000 || (h2 & 0xf800) != 0xf800) {   /* bl helper */
+            continue;
+        }
+        int32_t off = ((h1 & 0x7ff) << 12) | ((h2 & 0x7ff) << 1);
+        if (off & 0x400000) {
+            off -= 0x800000;
+        }
+        int64_t fn = (int64_t)i + off;
+        if (fn < 0 || (size_t)fn + 16 > size) {
+            continue;
+        }
+        if ((iboot_u16(image + fn + 4) & 0xf800) != 0xf000 ||
+            (iboot_u16(image + fn + 6) & 0xf800) != 0xf800) {      /* bl accessor */
+            continue;
+        }
+        uint16_t cmp2 = iboot_u16(image + fn + 8);
+        uint16_t bhi = iboot_u16(image + fn + 10);
+        uint16_t mov = iboot_u16(image + fn + 12);
+        if ((cmp2 & 0xf800) != 0x2800 ||                           /* cmp r0, #K */
+            ((bhi & 0xff00) != 0xd800 &&                          /* bhi keep */
+             (bhi & 0xff00) != 0xd100) ||                         /* or bne */
+            (mov & 0xf800) != 0x2000) {                           /* movs r0, #M */
+            continue;
+        }
+        return mov & 0xff;
+    }
+    return 0;
+}
+
 uint32_t it_iboot_find_epoch(const uint8_t *image, size_t size)
 {
     /*
@@ -90,7 +164,7 @@ uint32_t it_iboot_find_epoch(const uint8_t *image, size_t size)
         }
     }
     if (!acc) {
-        return 0;
+        return iboot_helper_epoch(image, size);
     }
     for (size_t j = 0; j + 12 <= size; j += 2) {
         uint16_t h1 = iboot_u16(image + j), h2 = iboot_u16(image + j + 2);
