@@ -1070,6 +1070,10 @@ static void n45_machine_init(MachineState *machine)
     memory_region_add_subregion(sysmem, N45_NAND_ECC_BASE, &S5L8900_NAND_ECC(dev)->iomem);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, N45_NAND_ECC_IRQ));
+    memory_region_init_alias(&s->ecc_hi, OBJECT(machine), "n45.ecc-hi",
+                             &S5L8900_NAND_ECC(dev)->iomem, 0,
+                             memory_region_size(&S5L8900_NAND_ECC(dev)->iomem));
+    memory_region_add_subregion(sysmem, 0x3E300000, &s->ecc_hi);
 
     dev = qdev_new(TYPE_S5L8900_ADM);
     s->adm = S5L8900_ADM(dev);
@@ -1078,6 +1082,20 @@ static void n45_machine_init(MachineState *machine)
     memory_region_add_subregion(sysmem, N45_ADM_BASE, &s->adm->iomem);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, N45_ADM_IRQ));
+
+    /*
+     * The 2.0+ iBoots (596, 931 -- the iPhone 3G's) reach the same FMC, ADM and
+     * ECC through the SoC's other aperture: 0x3E400000, 0x3E200000 and
+     * 0x3E300000, where iBoot-204 (1.x) uses the 0x38A00000/0x38800000/
+     * 0x38F00000 one devos50's models sit at. Alias the same regions there --
+     * the same devices behind a second mapping, nothing new to model.
+     */
+    memory_region_init_alias(&s->fmc_hi, OBJECT(machine), "n45.fmc-hi",
+                             &s->fmc->iomem, 0, memory_region_size(&s->fmc->iomem));
+    memory_region_add_subregion(sysmem, 0x3E400000, &s->fmc_hi);
+    memory_region_init_alias(&s->adm_hi, OBJECT(machine), "n45.adm-hi",
+                             &s->adm->iomem, 0, memory_region_size(&s->adm->iomem));
+    memory_region_add_subregion(sysmem, 0x3E200000, &s->adm_hi);
 
     /* USB OTG + PHY */
     /* usb-tcp-addr: the host bridge (usbmuxd-qemu) the device-mode core talks to, as on the 2G */

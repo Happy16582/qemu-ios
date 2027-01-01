@@ -192,6 +192,7 @@ typedef struct IPodTouch1GMachineState {
     IPodTouchLCDState *lcd;
     S5L8900FMCState *fmc;
     S5L8900ADMState *adm;
+    MemoryRegion fmc_hi, adm_hi, ecc_hi;   /* the 2.0+ iBoots' aperture of the same FMC/ADM/ECC */
     const S5L8900Board *board;
 
     char *bootrom_path;
